@@ -22,8 +22,14 @@ export const createInquiry = async (req, res) => {
 
     const adminEmail = process.env.ADMIN_EMAIL || "Bueccompany@gmail.com";
 
-    // Email notifications
-    await Promise.all([
+    res.status(201).json({
+      success: true,
+      message: "Inquiry created successfully",
+      data: newInquiry.toObject(), // Convert to plain JS object
+    });
+
+    // Send notifications asynchronously so slow SMTP does not delay API response.
+    Promise.allSettled([
       sendEmail(
         adminEmail,
         `📬 New Property Inquiry`,
@@ -34,12 +40,12 @@ export const createInquiry = async (req, res) => {
         "✅ Your Property Inquiry Received",
         userAutoReplyTemplate(name, true)
       ),
-    ]);
-
-    res.status(201).json({
-      success: true,
-      message: "Inquiry created successfully",
-      data: newInquiry.toObject(), // Convert to plain JS object
+    ]).then((results) => {
+      results.forEach((result) => {
+        if (result.status === "rejected") {
+          console.error("Inquiry notification email failed:", result.reason);
+        }
+      });
     });
   } catch (err) {
     console.error("Create inquiry error:", err);

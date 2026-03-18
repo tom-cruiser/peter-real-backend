@@ -59,6 +59,12 @@ export const loginAdmin = async (req, res) => {
       return res.status(401).json({ message: "Invalid credentials" });
     }
 
+    // Backfill role for legacy users created before `role` existed in schema.
+    if (!admin.role) {
+      admin.role = "admin";
+      await admin.save();
+    }
+
     const token = generateToken(admin);
 
     res.status(200).json({

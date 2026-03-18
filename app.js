@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
 import fs from "fs"; // Added for directory handling
+import client from "prom-client";
 import connectDB from "./config/db.js";
 import router from "./routes/index.js";
 import "./models/Inquiry.js";
@@ -20,6 +21,51 @@ const __dirname = path.dirname(__filename);
 
 // Create Express app
 const app = express();
+
+// ========================
+// Prometheus Metrics
+// ========================
+const register = new client.Registry();
+client.collectDefaultMetrics({ register });
+
+const httpRequestDurationMs = new client.Histogram({
+  name: "http_request_duration_ms",
+  help: "HTTP request duration in milliseconds",
+  labelNames: ["method", "route", "status_code"],
+  buckets: [5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000],
+  registers: [register],
+});
+
+const httpRequestsTotal = new client.Counter({
+  name: "http_requests_total",
+  help: "Total number of HTTP requests",
+  labelNames: ["method", "route", "status_code"],
+  registers: [register],
+});
+
+app.use((req, res, next) => {
+  const start = process.hrtime.bigint();
+
+  res.on("finish", () => {
+    const route = req.route?.path || req.path || "unknown";
+    const labels = {
+      method: req.method,
+      route,
+      status_code: String(res.statusCode),
+    };
+
+    const durationMs = Number(process.hrtime.bigint() - start) / 1_000_000;
+    httpRequestDurationMs.observe(labels, durationMs);
+    httpRequestsTotal.inc(labels);
+  });
+
+  next();
+});
+
+const normalizedNodeEnv = (process.env.NODE_ENV || "development")
+  .split("#")[0]
+  .trim()
+  .toLowerCase();
 
 // ========================
 // Enhanced Configuration
@@ -39,7 +85,7 @@ app.use(
 
       if (
         allowedOrigins.indexOf(origin) !== -1 ||
-        process.env.NODE_ENV === "development"
+        normalizedNodeEnv === "development"
       ) {
         callback(null, true);
       } else {
@@ -115,6 +161,16 @@ app.get("/health", (req, res) => {
   });
 });
 
+// 7. Prometheus Metrics Endpoint
+app.get("/metrics", async (req, res) => {
+  try {
+    res.set("Content-Type", register.contentType);
+    res.end(await register.metrics());
+  } catch (err) {
+    res.status(500).end(err.message);
+  }
+});
+
 // ========================
 // Error Handling
 // ========================
@@ -134,7 +190,7 @@ app.use((err, req, res, next) => {
       success: false,
       message: "CORS Error: Origin not allowed",
       allowedOrigins:
-        process.env.NODE_ENV === "development" ? allowedOrigins : undefined,
+        normalizedNodeEnv === "development" ? allowedOrigins : undefined,
     });
   }
 
@@ -142,7 +198,7 @@ app.use((err, req, res, next) => {
   res.status(500).json({
     success: false,
     message: "Internal Server Error",
-    ...(process.env.NODE_ENV === "development" && { error: err.message }),
+    ...(normalizedNodeEnv === "development" && { error: err.message }),
   });
 });
 

@@ -11,29 +11,34 @@ export const submitContactForm = async (req, res) => {
     const { name, email, phone, subject, message, serviceType } = req.body;
 
     const adminEmail = process.env.ADMIN_EMAIL || "info@buecc.bi";
-
-    // Send email to admin
-    await sendEmail(
-      adminEmail,
-      `📬 New Contact: ${subject}`,
-      adminNotificationTemplate({
-        name,
-        email,
-        phone,
-        subject,
-        message,
-        serviceType,
-      })
-    );
-
-    // Send auto-reply to user
-    await sendEmail(
-      email,
-      "✅ We Received Your Message",
-      userAutoReplyTemplate(name, false)
-    );
-
     res.status(200).json({ message: "Message sent successfully" });
+
+    // Send notifications asynchronously so external email latency does not block HTTP response.
+    Promise.allSettled([
+      sendEmail(
+        adminEmail,
+        `📬 New Contact: ${subject}`,
+        adminNotificationTemplate({
+          name,
+          email,
+          phone,
+          subject,
+          message,
+          serviceType,
+        })
+      ),
+      sendEmail(
+        email,
+        "✅ We Received Your Message",
+        userAutoReplyTemplate(name, false)
+      ),
+    ]).then((results) => {
+      results.forEach((result) => {
+        if (result.status === "rejected") {
+          console.error("Contact notification email failed:", result.reason);
+        }
+      });
+    });
   } catch (err) {
     console.error("Contact form error:", err.message);
     res
